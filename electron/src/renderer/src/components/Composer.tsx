@@ -1,3 +1,4 @@
+import { AntigravityAccess, useAntigravityCatalog } from './AntigravityAccess'
 import { isQueuedTurnStarting } from '@shared/queue'
 // Localized display strings use semantic catalog keys.
 import { t, getLocale } from '@shared/i18n'
@@ -30,7 +31,7 @@ import { awaitAllClaudePermissionUpdates, awaitClaudePermissionUpdates } from '.
 import { supportedClaudePermissionModes } from '../lib/claude-permission-copy'
 import { awaitAllCodexPermissionUpdates, awaitCodexPermissionUpdates } from '../lib/codex-permission-updates'
 import { awaitAllCursorPermissionUpdates, awaitCursorPermissionUpdates } from '../lib/cursor-permission-updates'
-import { awaitAllGeminiPermissionUpdates, awaitGeminiPermissionUpdates } from '../lib/gemini-permission-updates'
+import { queueAntigravityPermissionUpdate, awaitAllGeminiPermissionUpdates, awaitGeminiPermissionUpdates } from '../lib/gemini-permission-updates'
 import { GeminiPermissionMenu } from './GeminiPermissionMenu'
 import { nativeFileRefsFromFiles } from '../lib/native-files'
 import { profileSessionKey } from '../lib/profile-scope'
@@ -1516,7 +1517,7 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
         try { await awaitOpenCodePermissionUpdates(session.id) } catch (error) { reportActionError(error); return }
         if (!composerSessionIsCurrent(activeProfileId, profileGeneration, serverIdentity, session.id, draftContextRef, mountedRef)) return
       }
-      if (session.backend === 'gemini') {
+      if (session.backend === 'gemini' || session.backend === 'antigravity') {
         try { await awaitGeminiPermissionUpdates(session.id) } catch (error) { reportActionError(error); return }
         if (!composerSessionIsCurrent(activeProfileId, profileGeneration, serverIdentity, session.id, draftContextRef, mountedRef)) return
       }
@@ -2475,6 +2476,9 @@ export const Composer = memo(function Composer({ dropActive = false, sessionId, 
           {goalControlsAvailable && <button type="button" className="composer-icon" aria-label={goalTitle} title={goalTitle} onClick={openGoalControls}><Goal size={15} /></button>}
           {session.backend === 'cursor' && <CursorPermissionMenu session={session} running={running} open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen} />}
           {session.backend === 'opencode' && <OpenCodePermissionMenu session={session} running={running} open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen} />}
+          {session.backend === 'antigravity' && !window.agentsDock.sharedChat && <AntigravityAccess
+            value={session.antigravity_permission_mode} modes={session.antigravity_permission_modes}
+            onChange={mode => { void queueAntigravityPermissionUpdate(session.id, mode).catch(reportActionError) }} />}
           {session.backend === 'gemini' && !window.agentsDock.sharedChat && <GeminiPermissionMenu session={session} running={running} open={permissionMenuOpen} onOpenChange={setPermissionMenuOpen} />}
         </div>
         <div className="composer-actions">
@@ -3498,6 +3502,7 @@ function RuntimeMenu({
   const codexRuntime = useCodexRuntime()
   const claudeRuntime = useClaudeRuntime()
   const session = sessionRuntimeForNextTurn(activeSession)
+  useAntigravityCatalog(Boolean(open && session.backend === 'antigravity'))
   const models = runtimeCatalogOptions(catalog, session.backend, 'models', session.model, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog))
   const efforts = runtimeEffortOptions(catalog, session.backend, session.model, session.effort, (session.provider_connection === 'custom' ? 'custom' : session.codex_provider), (session.provider_connection_catalog ?? session.codex_provider_catalog))
   const profileId = useAppStore(state => state.activeProfileId)
@@ -3575,7 +3580,7 @@ function RuntimeMenu({
           {models.map(option => <DropdownMenu.CheckboxItem data-runtime-section="model" key={option.value || 'default'} className="menu-item" disabled={option.locked} title={option.locked ? option.locked_reason ?? undefined : undefined} checked={(session.model ?? '') === option.value} onCheckedChange={() => selectModel(option.value)}>{option.label}{option.locked && !isCustomCodex ? <span className="menu-item-locked-hint">{" "}{t("ui.Composer.upgrade_required_838a00a")}</span> : null}</DropdownMenu.CheckboxItem>)}
           {isCustomAPI && <>
             <DropdownMenu.Item className="menu-item" onSelect={() => { setManualModel(session.model ?? ''); setManualModelOpen(true) }}>{t('codexProvider.manualModel')}</DropdownMenu.Item>
-            {session.backend !== 'cursor' && <CodexModelDiscovery backend={session.backend} menu sessionId={session.id} />}
+            {session.backend !== 'cursor' && session.backend !== 'antigravity' && <CodexModelDiscovery backend={session.backend} menu sessionId={session.id} />}
           </>}
           {session.backend !== 'cursor' && session.backend !== 'opencode' && efforts.some(option => Boolean(option.value)) && <>
             <DropdownMenu.Separator className="menu-separator" />

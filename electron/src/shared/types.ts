@@ -12,7 +12,7 @@ export interface LanguageSettingsSnapshot {
 export type JsonPrimitive = string | number | boolean | null
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue }
 
-export type Backend = 'claude' | 'codex' | 'cursor' | 'opencode' | 'gemini'
+export type Backend = 'claude' | 'codex' | 'cursor' | 'opencode' | 'gemini' | 'antigravity'
 export type CodexProvider = 'default' | 'custom'
 export type ChatSyncStatus = 'idle' | 'cached' | 'syncing' | 'live' | 'reconnecting' | 'offline' | 'error'
 export type ServerConnectionState = 'online' | 'degraded' | 'connecting' | 'retrying' | 'offline' | 'cached'
@@ -22,6 +22,7 @@ export type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-ac
 export type CodexApprovalsReviewer = 'user' | 'auto_review' | 'guardian_subagent'
 export type ClaudePermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions' | 'dontAsk' | 'auto'
 export type CursorPermissionMode = 'default' | 'full_access' | 'plan'
+export type AntigravityMode = 'default' | 'accept-edits' | 'auto' | 'plan' | 'full_access'
 export type GeminiPermissionMode = 'default' | 'autoEdit' | 'yolo' | 'plan'
 export interface GeminiRuntimeSnapshot {
   pending_interactions: CodexPendingInteraction[]
@@ -510,9 +511,12 @@ export interface Session {
   cursor_session_id?: string | null
   cursor_permission_mode?: CursorPermissionMode | null
   opencode_session_id?: string | null
+  antigravity_permission_modes?: AntigravityMode[]
+  antigravity_session_id?: string | null
   gemini_permission_modes?: GeminiPermissionMode[]
   gemini_session_id?: string | null
   opencode_permission_mode?: OpenCodePermissionMode | null
+  antigravity_permission_mode?: AntigravityMode | null
   gemini_permission_mode?: GeminiPermissionMode | null
   /** Server-enforced scheduled-job access granted to this chat's agent. */
   provider_jobs_access?: ProviderJobsAccess | null
@@ -587,6 +591,7 @@ export interface RuntimeDiagnostic {
   last_error_at?: string | null
 }
 export interface RuntimeBackendCatalog {
+  antigravity_modes?: AntigravityMode[]
   discovery_status?: string
   /** Authentication-scoped retirement policy; never applies to custom catalogs. */
   model_replacements?: Record<string, string>
@@ -1818,6 +1823,7 @@ export interface HealthCapabilities {
   claude_controls?: InteractiveProviderCapability
   cursor_backend?: CursorBackendCapability
   opencode_backend?: OpenCodeBackendCapability
+  antigravity_backend?: ServerCapability & { version?: number }
   gemini_backend?: ServerCapability & { version?: number; transport?: string; history_mode?: string; permission_modes?: GeminiPermissionMode[]; features?: Record<string, boolean> }
   local_provider_commands_v1?: ServerCapability & { version?: number; supported_backends?: Backend[] }
   agent_team_mail_v1?: AgentTeamMailCapability
@@ -2386,7 +2392,7 @@ export interface SessionSnapshot {
 export interface ReasoningSummaryStreamItem extends Omit<Partial<Event>, 'seq' | 'id' | 'session_id' | 'type' | 'run_id' | 'item_id' | 'backend' | 'phase' | 'text' | 'ts'> {
   run_id: string
   item_id: string
-  backend: 'codex' | 'gemini'
+  backend: 'codex' | 'gemini' | 'antigravity'
   phase: 'summary' | 'reasoning' | 'assistant'
   text: string
   ts: string
@@ -2515,6 +2521,7 @@ export interface CreateSessionInput {
   claude_permission_mode?: ClaudePermissionMode | null
   cursor_permission_mode?: CursorPermissionMode | null
   opencode_permission_mode?: OpenCodePermissionMode | null
+  antigravity_permission_mode?: AntigravityMode | null
   gemini_permission_mode?: GeminiPermissionMode | null
 }
 export interface ResumeSessionInput extends CreateSessionInput { providerId: string }
@@ -2560,6 +2567,7 @@ export interface UpdateSessionInput {
   claude_permission_mode?: ClaudePermissionMode | null
   cursor_permission_mode?: CursorPermissionMode | null
   opencode_permission_mode?: OpenCodePermissionMode | null
+  antigravity_permission_mode?: AntigravityMode | null
   gemini_permission_mode?: GeminiPermissionMode | null
   provider_jobs_access?: ProviderJobsAccess
   pinned?: boolean

@@ -142,6 +142,7 @@ export function selectableChatBackends(
 ): Backend[] {
   return ['claude', 'codex', ...(cursorBackendSupported(health) ? ['cursor' as const] : []),
     ...(opencodeBackendSupported(health) ? ['opencode' as const] : []),
+    ...(health?.capabilities?.antigravity_backend?.available === true ? ['antigravity' as const] : []),
     ...(health?.capabilities?.gemini_backend?.available === true && (health.capabilities.gemini_backend.version ?? 0) >= 1 ? ['gemini' as const] : [])]
 }
 
@@ -261,6 +262,7 @@ export function runtimeModelLockReason(
 export function runtimeSendAdmissionError(
   health: Health | null | undefined, backend: Backend, connection?: CodexProvider
 ): string | null {
+  if (backend === 'antigravity' && !health?.capabilities?.antigravity_backend?.available) return t('codexProvider.update')
   if (backend === 'gemini' && connection !== 'custom') return t('gemini.apiOnlyError')
   // Capability mismatches are structural. Cached auth/model readiness is not:
   // the server and real provider request decide that on every send.
@@ -356,7 +358,7 @@ export function runtimeEffortAfterModelChange(
   codexProvider?: CodexProvider,
   customCatalog?: RuntimeBackendCatalog['custom_provider']
 ): string | null {
-  if (backend === 'cursor' || backend === 'opencode' || backend === 'gemini') return null
+  if (backend === 'cursor' || backend === 'opencode' || backend === 'gemini' || backend === 'antigravity') return null
   const selected = current?.trim() || ''
   const scoped = modelEfforts(catalog, backend, model, codexProvider, customCatalog)
   if (scoped === null || !selected) return selected || null

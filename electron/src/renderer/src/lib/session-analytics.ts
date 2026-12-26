@@ -21,7 +21,7 @@ type SessionPatch = Partial<Session> & { gemini_connect_api?: boolean }
 const permissionFields: Partial<Record<Session['backend'], (keyof Session)[]>> = {
   codex: ['codex_approval_policy', 'codex_sandbox_mode', 'codex_permission_profile', 'codex_approvals_reviewer'],
   claude: ['claude_permission_mode'], cursor: ['cursor_permission_mode'],
-  opencode: ['opencode_permission_mode'], gemini: ['gemini_permission_mode']
+  opencode: ['opencode_permission_mode'], gemini: ['gemini_permission_mode'], antigravity: ['antigravity_permission_mode']
 }
 
 /** Called only for a user patch confirmed by the server in its owning profile.

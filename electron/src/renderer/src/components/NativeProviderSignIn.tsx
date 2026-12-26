@@ -10,6 +10,7 @@ const LOGIN = {
   claude: ['claude auth login', 'https://code.claude.com/docs'],
   cursor: ['agent login', 'https://cursor.com/docs'],
   opencode: ['opencode auth login', 'https://opencode.ai/docs'],
+  antigravity: ['agy acp --login', 'https://antigravity.google/docs/ide/extensions/acp/'],
   gemini: ['gemini', 'https://geminicli.com/docs/get-started/authentication/'],
 } as const
 

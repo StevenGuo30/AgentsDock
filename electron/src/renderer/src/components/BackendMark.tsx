@@ -7,6 +7,7 @@ const BACKEND_MARK_SRC: Record<Backend, string> = {
   codex: './backend-codex.png',
   cursor: './backend-cursor.png',
   opencode: '',
+  antigravity: '',
   gemini: './backend-gemini.svg'
 }
 

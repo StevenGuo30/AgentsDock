@@ -16,7 +16,7 @@ export const ANALYTICS_PRIVACY_POLICY_URL = 'https://agentsdock.net/privacy.html
 export const ANALYTICS_CONSENT_CHANGED_EVENT = 'agentsdock:analytics-consent-changed'
 
 export type AnalyticsConsentDecision = 'granted' | 'denied'
-export const ANALYTICS_BACKENDS = ['codex', 'claude', 'cursor', 'opencode', 'gemini'] as const
+export const ANALYTICS_BACKENDS = ['codex', 'claude', 'cursor', 'opencode', 'gemini', 'antigravity'] as const
 export type AnalyticsEventProps = { success?: boolean; backend?: typeof ANALYTICS_BACKENDS[number]; connection_kind?: 'default' | 'custom_api'; failure_category?: AnalyticsFailureCategory; outcome?: 'accepted' | 'rejected' | 'unknown'; origin?: 'artifact' | 'linked_file'; coverage?: 'unsupported'; work_kind?: 'unknown' }
 
 let runtimeDecision: AnalyticsConsentDecision | null = null

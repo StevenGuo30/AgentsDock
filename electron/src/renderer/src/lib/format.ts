@@ -6,6 +6,7 @@ export function backendLabel(backend: Backend, codexProvider?: CodexProvider): s
   if (backend === 'cursor' && codexProvider === 'custom') return t('connections.cursorKey')
   if (backend === 'codex' && codexProvider === 'custom') return t('codexProvider.label')
   if (codexProvider === 'custom') return t('connections.chatLabel', { provider: backend === 'gemini' ? 'Gemini' : backend === 'opencode' ? 'OpenCode' : 'Claude' })
+  if (backend === 'antigravity') return 'Antigravity'
   if (backend === 'gemini') return 'Gemini'
   if (backend === 'codex') return 'Codex'
   if (backend === 'cursor') return 'Cursor'

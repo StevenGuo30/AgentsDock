@@ -1,4 +1,11 @@
 {
+  "antigravity.full": "Full access",
+  "antigravity.confirm": "Allow Antigravity to run commands and modify files outside the workspace without asking? This applies to future turns in this chat until you change Access. Only enable this in a trusted environment.",
+  "antigravity.access": "Access",
+  "antigravity.default": "Default",
+  "antigravity.edits": "Accept edits",
+  "antigravity.auto": "Auto",
+  "antigravity.plan": "Plan",
   "codeLinks.title": "Code links in chat",
   "codeLinks.click": "Click",
   "codeLinks.reset": "Reset code links",

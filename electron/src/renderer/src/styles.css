@@ -1632,6 +1632,8 @@ button.tool-event-toggle:hover { background: #242424; }
 .runtime-chip { flex: 0 1 auto; }
 .runtime-chip > svg { flex: none; }
 .codex-permission-chip { max-width: 230px; color: #c9c9c5; }
+.antigravity-access select { min-width: 0; max-width: 118px; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.antigravity-access select option { color: var(--field-text); background: var(--field-surface); }
 .codex-permission-chip > svg { flex: 0 0 auto; }
 .codex-permission-compact { display: none; }
 .codex-permission-chip.unavailable { color: #858581; }

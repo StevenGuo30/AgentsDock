@@ -1,5 +1,11 @@
 # Public development log
 
+## 2026-12-26 — Antigravity CLI on desktop
+
+- Added [Antigravity](../server/docs/ANTIGRAVITY.md) as a separate ACP backend with account model discovery and per-chat access settings. Consecutive turns reuse the native session and MCP transport while run-specific grants expire.
+- Tested from an isolated offscreen Electron 43.1.1 build based on c80c9e7e with an authenticated gateway and worker, CLI 1.6.4 and synthetic prompts. Changed model and access, sent consecutive messages, verified recall and unchanged ACP/MCP process IDs, denied a native command and resumed by native ID after a worker restart. Test credentials used an in-memory Keychain adapter. Full access confirmation and process isolation were tested with fixtures. No unrestricted command was executed in that mode.
+- TypeScript checks, production compilation, desktop tests and targeted server regressions passed. Local development build only. No release or remote deployment.
+
 ## 2026-12-26 — External editors for desktop code links
 
 - Settings → Keyboard shortcuts now binds click modifiers for AgentsDock, VS Code and Cursor. Control-click opens VS Code and Control-Shift-click opens Cursor by default. Plain clicks keep the built-in editor. External targets require a verified local server, a regular file inside the workspace and a valid line and column when present.

@@ -1072,6 +1072,7 @@ export class AgentServerClient {
       codex_permission_profile: input.codex_permission_profile ?? null,
       codex_approvals_reviewer: input.codex_approvals_reviewer ?? null,
       claude_permission_mode: input.claude_permission_mode ?? null,
+      ...(input.backend === 'antigravity' ? { antigravity_permission_mode: input.antigravity_permission_mode ?? 'default' } : {}),
       ...(input.backend === 'gemini' ? { gemini_permission_mode: input.gemini_permission_mode ?? 'default' } : {}),
       cursor_permission_mode: input.backend === 'cursor'
         ? normalizeCursorPermissionMode(input.cursor_permission_mode)
@@ -3093,7 +3094,7 @@ function isEmergencySessionPacket(value: unknown): value is Session {
     || typeof session.title !== 'string'
     || !session.title
     || session.title.length > 240
-    || (session.backend !== 'codex' && session.backend !== 'claude' && session.backend !== 'cursor' && session.backend !== 'opencode' && session.backend !== 'gemini')
+    || (session.backend !== 'codex' && session.backend !== 'claude' && session.backend !== 'cursor' && session.backend !== 'opencode' && session.backend !== 'gemini' && session.backend !== 'antigravity')
     || typeof session.unacknowledged_emergency_count !== 'number'
     || !Number.isSafeInteger(session.unacknowledged_emergency_count)
     || session.unacknowledged_emergency_count < 0

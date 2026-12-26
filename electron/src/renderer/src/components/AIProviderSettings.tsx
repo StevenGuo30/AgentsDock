@@ -54,13 +54,13 @@ function ProviderGroup({ backend, requested }: { backend: Backend; requested?: {
   useEffect(() => { if (requested?.backend === backend) setOpen(true) }, [requested, backend])
   const signedIn = nativeStatus === 'signed-in' || (backend === 'codex' && codexNative)
   const ready = connected && (signedIn || api)
-  const name = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', opencode: 'OpenCode', gemini: 'Gemini' }[backend]
+  const name = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', opencode: 'OpenCode', gemini: 'Gemini', antigravity: 'Antigravity' }[backend]
   return <details open={open} className={`provider-group ${ready ? 'is-connected' : ''}`} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><ChevronRight size={16} className="provider-group-chevron" /><strong>{name}</strong>
       <span className="provider-group-status">{ready ? <CheckCircle2 size={17} /> : <Circle size={17} />}{t(ready ? 'connections.connected' : nativeStatus === 'unverified' ? 'connections.loginUnknown' : 'connections.empty')}</span>
     </summary>
     <div className="provider-group-body">
-      {backend === 'gemini' ? <><small>{t('gemini.apiOnlyHelp')}</small><ProviderConnectionSettings expanded={open} backend="gemini" connected={connected} profileId={profileId} profileGeneration={profileGeneration} onStatus={setAPI} /></> : backend === 'codex' ? <CodexAuthSettings expanded={open} connected={connected} profileId={profileId} profileGeneration={profileGeneration} onAPIStatus={setAPI} onNativeStatus={setCodexNative} /> : <>
+      {backend === 'antigravity' ? <NativeProviderSignIn backend="antigravity" disabled={!connected} /> : backend === 'gemini' ? <><small>{t('gemini.apiOnlyHelp')}</small><ProviderConnectionSettings expanded={open} backend="gemini" connected={connected} profileId={profileId} profileGeneration={profileGeneration} onStatus={setAPI} /></> : backend === 'codex' ? <CodexAuthSettings expanded={open} connected={connected} profileId={profileId} profileGeneration={profileGeneration} onAPIStatus={setAPI} onNativeStatus={setCodexNative} /> : <>
         <CLIAccountCard backend={backend} status={nativeStatus} open={open} />
         <ProviderConnectionSettings expanded={open} backend={backend} connected={connected} profileId={profileId} profileGeneration={profileGeneration} onStatus={setAPI} />
       </>}
@@ -78,6 +78,7 @@ export function AIProviderSettings({ requested }: { requested?: { backend?: Back
   const generation = useAppStore(state => state.profileGeneration)
   const connected = useAppStore(state => state.connected)
   const { refreshing, recheck } = useRuntimeRecheck()
+  const antigravitySupported = useAppStore(state => state.health?.capabilities?.antigravity_backend?.available === true)
   const geminiSupported = useAppStore(state => state.health?.capabilities?.gemini_backend?.available === true)
   const [revision, setRevision] = useState(0)
   return <div className="app-settings-provider-page">
@@ -85,6 +86,6 @@ export function AIProviderSettings({ requested }: { requested?: { backend?: Back
       <strong>{profile ? t('settings.providersServer', { server: profile.name }) : t('settings.providersNoServer')}</strong>
       <button type="button" className="quiet-button" disabled={!connected || refreshing} onClick={() => void recheck().then(() => setRevision(value => value + 1))}><RefreshCw size={14} className={refreshing ? 'spin' : ''} />{t('connections.refresh')}</button>
     </div>
-    {(['codex', 'claude', 'cursor', 'opencode', ...(geminiSupported ? ['gemini'] : [])] as Backend[]).map(backend => <ProviderGroup key={`${profile?.id}:${generation}:${revision}:${backend}`} backend={backend} requested={requested} />)}
+    {(['codex', 'claude', 'cursor', 'opencode', ...(antigravitySupported ? ['antigravity'] : []), ...(geminiSupported ? ['gemini'] : [])] as Backend[]).map(backend => <ProviderGroup key={`${profile?.id}:${generation}:${revision}:${backend}`} backend={backend} requested={requested} />)}
   </div>
 }

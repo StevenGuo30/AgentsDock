@@ -1,3 +1,5 @@
+import { AntigravityAccess, useAntigravityCatalog } from './AntigravityAccess'
+import type { AntigravityMode } from '@shared/types'
 // Localized display strings use semantic catalog keys.
 import { getLocale } from '@shared/i18n'
 import { localeOptions } from '@shared/locales'
@@ -3106,6 +3108,8 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
   const [providerId, setProviderId] = useState('')
   const [backendChoice, setBackendChoice] = useState<ChatBackendChoice>('codex')
   const { backend, codex_provider, provider_connection } = chatBackendSelection(backendChoice)
+  const [access, setAccess] = useState<AntigravityMode>('default')
+  useAntigravityCatalog(open && backend === 'antigravity')
   const connectionMode = provider_connection === 'custom' ? 'custom' : codex_provider
   const [model, setModel] = useState('')
   const [manualModel, setManualModel] = useState(false)
@@ -3113,7 +3117,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
   const [systemPrompt, setSystemPrompt] = useState('')
   const [saving, setSaving] = useState(false)
   const folders = useMemo(() => [...new Set(sessions.map(session => session.folder || 'General'))].sort(), [sessions])
-  const backendOptions = useMemo(() => selectableChatBackendChoices(health, catalog).filter(choice => mode !== 'resume' || choice !== 'opencode' && !choice.endsWith('-custom')), [catalog, health, mode])
+  const backendOptions = useMemo(() => selectableChatBackendChoices(health, catalog).filter(choice => mode !== 'resume' || choice !== 'opencode' && choice !== 'antigravity' && !choice.endsWith('-custom')), [catalog, health, mode])
   useEffect(() => {
     if (!open) {
       // Keep fallback effects gated for the first render of the next opening.
@@ -3123,6 +3127,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
     setTitle(mode === 'newChat' ? 'New chat' : 'Resumed chat')
     setProviderId('')
     setModel('')
+    setAccess('default')
     setEffort('')
     setSystemPrompt('')
     setManualModel(false)
@@ -3143,6 +3148,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       setInheritedDefaults(seed)
       if (seed) {
         setBackendChoice(chatBackendChoice(seed))
+        setAccess(seed.antigravity_permission_mode ?? 'default')
         setFolder(seed.folder)
         setCwd(seed.cwd)
         setModel(seed.model || '')
@@ -3178,6 +3184,7 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
       const runtimeError = runtimeSelectionError(state.health, state.runtimeCatalog, backend, model, connectionMode)
       if (runtimeError) throw new Error(runtimeError)
       const permissions = newChatPermissions(mode === 'newChat' && inheritedDefaults?.backend === backend ? inheritedDefaults : {}, backend)
+      if (backend === 'antigravity') permissions.antigravity_permission_mode = access
       const input = { title: title.trim() || 'New chat', folder: folder.trim() || 'General', cwd: cwd.trim(), backend, codex_provider, provider_connection, model: model || null, effort: effort || null, system_prompt: systemPrompt.trim() || null, ...permissions }
       const session = mode === 'resume' ? await window.agentsDock.sessions.resume({ ...input, providerId: providerId.trim() }) : await window.agentsDock.sessions.create(input)
       if (mode === 'newChat') {
@@ -3235,10 +3242,11 @@ export function SessionDialog({ mode }: { mode: 'newChat' | 'resume' }) {
         setManualModel(value === '__manual__')
         if (value !== '__manual__') selectModel(value)
       }}>{modelOptions.map(option => <option value={option.value} key={option.value || 'default'} disabled={option.locked} title={option.locked ? option.locked_reason ?? undefined : undefined}>{option.label}{option.locked && connectionMode !== 'custom' ? t("ui.Dialogs.upgrade_required_d38f0e0") : ''}</option>)}{connectionMode === 'custom' && <option value="__manual__">{t('codexProvider.manualModel')}</option>}</select></label>
+      {backend === 'antigravity' && <AntigravityAccess value={access} onChange={setAccess} />}
       {hasReasoning && <label><span>Reasoning</span><select value={effort} onChange={event => setEffort(event.target.value)}>{effortOptions.map(option => <option value={option.value} key={option.value || 'default'}>{option.label}</option>)}</select></label>}
       {connectionMode === 'custom' && <div className="span-two">
         {manualModel && <label><span>{t('codexAuth.model')}</span><input aria-label={t('codexAuth.model')} value={model} maxLength={256} autoComplete="off" spellCheck={false} onChange={event => selectModel(event.target.value)} /><small>{t('codexProvider.manualModelHelp')}</small></label>}
-        {backend !== 'cursor' && <CodexModelDiscovery backend={backend} />}
+        {backend !== 'cursor' && backend !== 'antigravity' && <CodexModelDiscovery backend={backend} />}
       </div>}
       {runtimeError && <small className="span-two schedule-validation error" role="alert">{runtimeError}</small>}
       <label className="span-two"><span>{t("ui.Dialogs.SessionDialog.system_prompt_561257c")}</span><textarea rows={4} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)} placeholder={t("ui.Dialogs.SessionDialog.optional_per_chat_instructions_454671b")} /></label>
@@ -3358,8 +3366,8 @@ export function ImportChatsDialog() {
     if (!open) return () => { requestEpoch.current += 1 }
     const state = useAppStore.getState()
     const seed = state.sessions.find(session => session.id === state.selectedSessionId && !session.archived)
-    const availableBackends = selectableChatBackends(state.health, state.runtimeCatalog).filter(backend => backend !== 'opencode')
-    setResumeBackend(seed && seed.backend !== 'opencode' && availableBackends.includes(seed.backend) ? seed.backend : availableBackends.includes('codex') ? 'codex' : availableBackends[0] ?? 'codex')
+    const availableBackends = selectableChatBackends(state.health, state.runtimeCatalog).filter(backend => backend !== 'antigravity' && backend !== 'opencode')
+    setResumeBackend(seed && seed.backend !== 'opencode' && seed.backend !== 'antigravity' && availableBackends.includes(seed.backend) ? seed.backend : availableBackends.includes('codex') ? 'codex' : availableBackends[0] ?? 'codex')
     setResumeCwd(seed?.cwd?.trim() || state.health?.default_cwd?.trim() || '')
     if (!supported) {
       setLoadError('Import Chat requires AgentsServer API 15 with local session import support.')
@@ -3642,7 +3650,7 @@ export function ImportChatsDialog() {
         </div>}
         {resumeNeedsDetails && resumeMatches.length === 0 && <div className="import-chats-resume-details">
           <small>{t("ui.Dialogs.ImportChatsDialog.this_id_was_not_found_in_local_history_con_dca866c")}</small>
-          <label><span>Agent</span><select aria-label="Agent" value={resumeBackend} disabled={operationBusy} onChange={event => setResumeBackend(event.target.value as Backend)}>{selectableChatBackends(health, useAppStore.getState().runtimeCatalog).filter(backend => backend !== 'opencode' && backend !== 'gemini').map(backend => <option value={backend} key={backend}>{backendLabel(backend)}</option>)}</select></label>
+          <label><span>Agent</span><select aria-label="Agent" value={resumeBackend} disabled={operationBusy} onChange={event => setResumeBackend(event.target.value as Backend)}>{selectableChatBackends(health, useAppStore.getState().runtimeCatalog).filter(backend => backend !== 'antigravity' && backend !== 'opencode' && backend !== 'gemini').map(backend => <option value={backend} key={backend}>{backendLabel(backend)}</option>)}</select></label>
           <label><span>{t("ui.Dialogs.ImportChatsDialog.working_directory_865e85c")}</span><input aria-label={t("ui.Dialogs.ImportChatsDialog.working_directory_865e85c")} value={resumeCwd} disabled={operationBusy} onChange={event => setResumeCwd(event.target.value)} placeholder={health?.default_cwd || '/path/to/project'} /></label>
         </div>}
         {resumeError && <small className="import-chats-resume-error" role="alert">{resumeError}</small>}

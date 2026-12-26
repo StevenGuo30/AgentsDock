@@ -1,4 +1,11 @@
 {
+  "antigravity.full": "完全访问",
+  "antigravity.confirm": "允许 Antigravity 无需确认就执行命令和修改工作区外的文件？此设置对本对话的后续轮次生效，直到你切换权限。请仅在可信环境中开启。",
+  "antigravity.access": "权限",
+  "antigravity.default": "默认",
+  "antigravity.edits": "允许编辑",
+  "antigravity.auto": "自动",
+  "antigravity.plan": "计划",
   "codeLinks.title": "对话中的代码跳转",
   "codeLinks.click": "左键点击",
   "codeLinks.reset": "恢复默认代码跳转",

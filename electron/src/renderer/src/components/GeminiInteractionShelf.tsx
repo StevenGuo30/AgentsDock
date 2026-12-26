@@ -12,13 +12,13 @@ export function GeminiInteractionShelf({ session }: { session?: Session | null }
   const profileId = useAppStore(state => state.activeProfileId)
   const generation = useAppStore(state => state.profileGeneration)
   const connected = useAppStore(state => state.connected)
-  const supported = useAppStore(state => state.health?.capabilities?.gemini_backend?.available === true)
+  const supported = useAppStore(state => state.health?.capabilities?.[session?.backend === 'antigravity' ? 'antigravity_backend' : 'gemini_backend']?.available === true)
   const [interactions, setInteractions] = useState<CodexPendingInteraction[]>([])
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
   const epoch = useRef(0)
   const refreshRef = useRef<() => Promise<void>>(async () => {})
-  const id = session?.backend === 'gemini' ? session.id : null
+  const id = session?.backend === 'gemini' || session?.backend === 'antigravity' ? session.id : null
   useEffect(() => {
     const owner = ++epoch.current
     setInteractions([]); setError(false); setBusy(false)
@@ -45,19 +45,19 @@ export function GeminiInteractionShelf({ session }: { session?: Session | null }
     })
     const unsubscribeRuntime = window.agentsDock.events.on('server:provider-runtime', payload => {
       if (payload.profileId === profileId && payload.profileGeneration === generation
-        && payload.event.session_id === id && payload.event.backend === 'gemini') void refresh()
+        && payload.event.session_id === id && payload.event.backend === session?.backend) void refresh()
     })
     void refresh()
     return () => { epoch.current++; unsubscribe(); unsubscribeRuntime(); refreshRef.current = async () => {} }
   }, [id, profileId, generation, connected, supported])
   if (!id || !connected || !supported || (!interactions.length && !error)) return null
-  return <section className="codex-interaction-shelf" aria-label={providerInteractionShelfLabel('Gemini', interactions)}>
+  return <section className="codex-interaction-shelf" aria-label={providerInteractionShelfLabel(session?.backend === 'antigravity' ? 'Antigravity' : 'Gemini', interactions)}>
     {error && <div role="alert" className="codex-interaction-error">
       {t('connections.error.failed')}{' '}
       <button className="quiet-button" onClick={() => void refreshRef.current()}>{t('connections.refresh')}</button>
     </div>}
     <div className="codex-interaction-list">{interactions.map(interaction => <ProviderInteractionCard
-      key={interaction.id} interaction={interaction} providerName="Gemini" busy={busy}
+      key={interaction.id} interaction={interaction} providerName={session?.backend === 'antigravity' ? 'Antigravity' : 'Gemini'} busy={busy}
       approvalActionLabels={{ allow: t('gemini.approval.allow'), deny: t('gemini.approval.deny') }}
       onRespond={async response => {
         const owner = epoch.current
