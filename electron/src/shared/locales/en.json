@@ -1,4 +1,8 @@
 {
+  "codeLinks.title": "Code links in chat",
+  "codeLinks.click": "Click",
+  "codeLinks.reset": "Reset code links",
+  "codeLinks.localOnly": "External editors require a verified local server.",
   "updateProgress.title": "Updating AgentsDock {version}",
   "updateProgress.dismiss": "Hide update progress",
   "updateProgress.background": "You can keep using chats. Hiding this notice does not cancel the update; progress stays in Settings → Updates.",

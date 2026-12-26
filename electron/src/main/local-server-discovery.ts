@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { homedir, hostname } from 'node:os'
+import { homedir, hostname, networkInterfaces } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -95,7 +95,12 @@ export async function discoverLocalServers(home = homedir(), probe = async (url:
         identity = createHash('sha256').update(`${machine}|${candidate.state}`).digest('hex').slice(0, 24)
       }
       if (!/^[a-zA-Z0-9_-]{16,128}$/.test(identity)) return
-      const serverUrl = `http://127.0.0.1:${port}`
+      // A managed server can listen exclusively on a local interface. Never
+      // send its credential to a hostname or an address from a remote profile.
+      const bind = env.AGENTSDOCK_AGENT_BIND
+      const local = bind && Object.values(networkInterfaces()).flat().some(item =>
+        item?.family === 'IPv4' && item.address === bind)
+      const serverUrl = `http://${local ? bind : '127.0.0.1'}:${port}`
       const health = await probe(serverUrl, token)
       if (health.ok !== true || health.server_identity !== identity) return
       found.push({ name: `${candidate.name} · ${port}`, serverUrl, accessToken: token, serverIdentity: identity })

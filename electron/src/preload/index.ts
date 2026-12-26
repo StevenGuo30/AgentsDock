@@ -384,6 +384,7 @@ const api: AgentsDockAPI = {
     mediaURL: (profileId, profileGeneration, sessionId, fileId) => buildMediaURL(profileId, profileGeneration, sessionId, fileId)
   },
   workspace: {
+    openInEditor: (...args) => ipcRenderer.invoke('workspace:open-in-editor', ...args),
     info: sessionId => ipcRenderer.invoke('workspace:info', sessionId),
     entries: (sessionId, path, offset, limit) => ipcRenderer.invoke('workspace:entries', sessionId, path, offset, limit),
     search: (sessionId, query, limit) => ipcRenderer.invoke('workspace:search', sessionId, query, limit),

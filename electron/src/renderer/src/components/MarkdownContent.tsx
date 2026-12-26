@@ -14,7 +14,7 @@ import { internalWorkspaceLinkURL } from '@shared/workspace-link-url'
 import { normalizeSecurePeerJoinTarget } from '@shared/secure-peer'
 import type { AgentFile, ChatReference, TeamReference } from '@shared/types'
 import { chatReferenceDisplayText, parseStoredChatReferences } from '../lib/chat-references'
-import { openAgentFile, openLinkedFile, saveAgentFile } from '../lib/file-actions'
+import { openExternalCodeLink, openAgentFile, openLinkedFile, saveAgentFile } from '../lib/file-actions'
 import { parseStoredTeamReferences, teamReferenceText } from '../lib/team-references'
 import { openTeamMessageLink, parseTeamMessageLink } from '../lib/team-message-links'
 import {
@@ -106,6 +106,8 @@ export const MarkdownContent = memo(function MarkdownContent({
       || candidate.path?.endsWith(`/${clean}`)
       || candidate.source_path?.endsWith(`/${clean}`)
     ))
+    if (sessionId && reference && openExternalCodeLink(event, sessionId,
+      file?.source_path ? { ...reference, path: file.source_path } : reference)) return
     if (file) {
       if (!sessionId) return
       if (window.agentsDock.sharedChat) void saveAgentFile(sessionId, file)
@@ -127,6 +129,7 @@ export const MarkdownContent = memo(function MarkdownContent({
         href={internalWorkspaceLinkURL(href!)}
         className="workspace-reference-link"
         title={`Open ${decodeLinkTarget(href!)}`}
+        onContextMenu={event => { if (event.ctrlKey && /Mac/.test(navigator.platform)) onLink(event, href) }}
         onClick={event => onLink(event, href)}
       >{children}</a>
       : <a href={href} onClick={event => onLink(event, href)}>{children}</a>,
@@ -150,7 +153,15 @@ export const MarkdownContent = memo(function MarkdownContent({
           type="button"
           className="inline-code inline-code-link"
           title={`Open ${reference.path}${reference.line ? ` at line ${reference.line}` : ''}`}
-          onClick={() => { if (sessionId) requestOpenWorkspaceReference(sessionId, reference) }}
+          onContextMenu={event => {
+            if (sessionId && event.ctrlKey && /Mac/.test(navigator.platform)) {
+              event.preventDefault()
+              if (!openExternalCodeLink(event, sessionId, reference)) requestOpenWorkspaceReference(sessionId, reference)
+            }
+          }}
+          onClick={event => {
+            if (sessionId && !openExternalCodeLink(event, sessionId, reference)) requestOpenWorkspaceReference(sessionId, reference)
+          }}
         >{children}</button>
         : <code className="inline-code" {...props}>{children}</code>
     },

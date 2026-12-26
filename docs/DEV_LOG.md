@@ -1,5 +1,10 @@
 # Public development log
 
+## 2026-12-26 — External editors for desktop code links
+
+- Settings → Keyboard shortcuts now binds click modifiers for AgentsDock, VS Code and Cursor. Control-click opens VS Code and Control-Shift-click opens Cursor by default. Plain clicks keep the built-in editor. External targets require a verified local server, a regular file inside the workspace and a valid line and column when present.
+- Checked the built desktop offscreen against an authenticated local server. Plain click opened the editor. Both modified clicks reached the OS dispatch boundary with the expected file and coordinates. The test intercepted the final launch. macOS resolved both registered handlers. Window focus and the final editor caret were not verified.
+
 ## 2026-12-21 — Claude follow-ups during a running turn
 
 - On desktop, pressing Enter during a Claude tool call sends the message to Claude’s native queue. Claude can read it when the tool finishes and continue the same turn. Send now remains a separate action. An older AgentsServer keeps the follow-up for the next turn.

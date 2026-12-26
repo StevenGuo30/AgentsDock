@@ -464,6 +464,7 @@ export function registerIpc(
     if (!window) return false
     return service.beginDrag(sessionId, file, window)
   })
+  handle('workspace:open-in-editor', (scope, sessionId, editor, location) => service.openInEditor(scope, sessionId, editor, location))
   handle('workspace:info', sessionId => service.workspaceInfo(sessionId))
   handle('workspace:entries', (sessionId, path, offset, limit) => service.workspaceEntries(sessionId, path, offset, limit))
   handle('workspace:search', (sessionId, query, limit) => service.workspaceSearch(sessionId, query, limit))

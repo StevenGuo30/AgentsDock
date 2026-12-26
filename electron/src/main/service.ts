@@ -1,3 +1,6 @@
+import { t } from '../shared/i18n'
+import { editorURL } from './external-editor'
+import type { CodeEditor, EditorLocation } from '../shared/code-links'
 import { blockedGoalReport } from '../shared/blocked-goal'
 import { SUBMISSION_REJECTED_PREFIX } from '../shared/server-errors'
 import type { ProviderUsageScope, ProviderUsageSnapshot, UsageBackend } from '../shared/provider-usage'
@@ -4633,6 +4636,23 @@ export class AppService {
     if (!event) return null
     const safe = isolateSessionEvent(event, sessionId)
     return safe && (event.file || event.artifact) && !safe.file && !safe.artifact ? null : safe
+  }
+
+  async openInEditor(expected: WorkspaceProfileScope, sessionId: string, editor: Exclude<CodeEditor, 'agentsdock'>, location: EditorLocation) {
+    const scope = this.requireWorkspaceScope(expected)
+    await this.ensureValidatedScope(scope)
+    this.assertCurrentScope(scope)
+    if (!this.localServerIdentities.has(scope.namespace)) {
+      // The server can finish starting after the initial discovery pass.
+      const local = await this.localServerDiscovery()
+      this.assertCurrentScope(scope)
+      if (!local.some(server => server.serverIdentity === scope.namespace)) throw new Error(t('codeLinks.localOnly'))
+      this.localServerIdentities.add(scope.namespace)
+    }
+    const info = await scope.client.workspaceInfo(sessionId)
+    const url = await editorURL(editor, location, info.root, query => scope.client.workspaceSearch(sessionId, query, 100))
+    this.assertCurrentScope(scope)
+    await shell.openExternal(url)
   }
 
   async workspaceInfo(sessionId: string): Promise<WorkspaceInfo> {

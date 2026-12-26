@@ -1,4 +1,8 @@
 {
+  "codeLinks.title": "对话中的代码跳转",
+  "codeLinks.click": "左键点击",
+  "codeLinks.reset": "恢复默认代码跳转",
+  "codeLinks.localOnly": "仅在已验证的本机服务上支持外部编辑器。",
   "updateProgress.title": "正在更新 AgentsDock {version}",
   "updateProgress.dismiss": "隐藏更新进度",
   "updateProgress.background": "你可以继续使用对话。隐藏此通知不会取消更新；可在设置 → 更新中查看进度。",

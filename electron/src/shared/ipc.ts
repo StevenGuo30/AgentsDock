@@ -572,6 +572,7 @@ export interface AgentsDockAPI {
     mediaURL(profileId: string, profileGeneration: number, sessionId: string, fileId: string): string
   }
   workspace: {
+    openInEditor(scope: WorkspaceProfileScope, sessionId: string, editor: 'vscode' | 'cursor', location: import('./code-links').EditorLocation): Promise<void>
     info(sessionId: string): Promise<WorkspaceInfo>
     entries(sessionId: string, path?: string, offset?: number, limit?: number): Promise<WorkspaceEntriesPage>
     search(sessionId: string, query?: string, limit?: number): Promise<WorkspaceSearchPage>

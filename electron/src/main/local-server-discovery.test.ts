@@ -50,3 +50,11 @@ it.skipIf(process.platform !== 'win32')('keeps managed local discovery unsupport
   expect(listenerOwned).not.toHaveBeenCalled()
   expect(probe).not.toHaveBeenCalled()
 })
+
+it.skipIf(!supportsManagedDiscovery)('never probes an arbitrary remote bind address with a local credential', async () => {
+  const { home, config } = await install()
+  await writeFile(join(config, 'env'), 'AGENTSDOCK_AGENT_BIND=203.0.113.10\nAGENTSDOCK_AGENT_PORT=7859\nAGENTSDOCK_AGENT_TOKEN=synthetic-local-token\n')
+  const probe = vi.fn().mockRejectedValue(new Error('offline'))
+  await discoverLocalServers(home, probe, async () => true)
+  expect(probe).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:7859', 'synthetic-local-token')
+})

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLocale, t } from '@shared/i18n'
 import { APP_SHORTCUT_GROUPS, APP_SHORTCUTS, shortcutDisplay, shortcutKeycaps, shortcutTranslationKey } from '@shared/shortcuts'
@@ -27,6 +27,18 @@ describe('KeyboardShortcutsSettings', () => {
         expect(row.querySelector('.sr-only')).toHaveTextContent(shortcutDisplay(shortcut, 'mac'))
       }
     }
+  })
+
+  it('persists code link modifiers, swaps conflicts and restores defaults', () => {
+    const first = render(<KeyboardShortcutsSettings platform="mac" />)
+    fireEvent.change(screen.getByLabelText('Cursor'), { target: { value: '1' } })
+    first.unmount()
+    render(<KeyboardShortcutsSettings platform="mac" />)
+    expect(screen.getByLabelText('Cursor')).toHaveValue('1')
+    expect(screen.getByLabelText('VS Code')).toHaveValue('3')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset code links' }))
+    expect(screen.getByLabelText('VS Code')).toHaveValue('1')
+    expect(screen.getByLabelText('Cursor')).toHaveValue('3')
   })
 
   it('uses Windows and Linux key labels on non-Mac platforms', () => {

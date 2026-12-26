@@ -1,3 +1,4 @@
+import { editorForClick, readBindings, type EditorLocation } from '@shared/code-links'
 import type { AgentFile } from '@shared/types'
 import { t } from '@shared/i18n'
 import { useAppStore } from '../store/app-store'
@@ -54,4 +55,19 @@ function cleanIPCError(message: string): string {
     .replace(/^Error:\s*/i, '')
     .replace(/^Native file open failed:\s*/i, '')
     .trim()
+}
+
+/** macOS routes Control-click to contextmenu instead of click. */
+export function openExternalCodeLink(event: import('react').MouseEvent, sessionId: string, location: EditorLocation): boolean {
+  if (window.agentsDock.sharedChat || (event.type === 'click' && !event.detail)) return false
+  const editor = editorForClick(event, readBindings())
+  if (editor === 'agentsdock') return false
+  event.preventDefault()
+  const state = useAppStore.getState()
+  const scope = {
+    profileId: state.activeProfileId ?? '', profileGeneration: state.profileGeneration,
+    serverIdentity: state.profiles.find(profile => profile.id === state.activeProfileId)?.serverIdentity
+  }
+  void openFileWithFeedback(location.path, () => window.agentsDock.workspace.openInEditor(scope, sessionId, editor, location))
+  return true
 }
