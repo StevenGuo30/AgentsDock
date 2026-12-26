@@ -11,6 +11,8 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request
 
+import antigravity_acp as agy
+from gemini_acp_client import GeminiRPCError
 from gemini_acp_client import GeminiACPClient, GeminiProtocolError, identifier, session_models
 from gemini_runtime import build_environment, GeminiConfigurationError, resolve_executable
 from gemini_permissions import effective_mode, startup_mode, apply_mode, available_modes, INITIAL_MODES
@@ -46,7 +48,7 @@ def owns(api, session_id, run_id):
     active = api.ACTIVE.get(session_id) or {}
     return (session_id in api.STORE.sessions and session_id not in api.DELETING_SESSIONS
             and run_id not in api.STOPPED_RUNS and active.get("run_id") == run_id
-            and active.get("backend") == "gemini" and not active.get("stop_requested"))
+            and active.get("backend") in {"gemini", "antigravity"} and not active.get("stop_requested"))
 
 
 async def ask_permission(api, session_id: str, run_id: str, params: dict) -> dict:
@@ -107,14 +109,15 @@ def router(api) -> APIRouter:
     async def runtime(session_id: str, request: Request):
         api.require_native_admin_control(request)
         sess = api.STORE.sessions.get(session_id)
-        if not sess or sess.get("backend") != "gemini":
-            raise HTTPException(404, "Gemini chat not found.")
+        if not sess or sess.get("backend") not in {"gemini", "antigravity"}:
+            raise HTTPException(404, "ACP chat not found.")
+        backend = sess["backend"]
         return {"pending_interactions": [row["public"] for row in PERMISSIONS.values()
                     if row["public"]["session_id"] == session_id and owns(api, session_id, row["run_id"])],
                 "available": True,
-                "permission_modes": sess.get("gemini_permission_modes") or list(INITIAL_MODES),
-                "permission_mode": effective_mode(sess),
-                "active_permission_mode": (api.ACTIVE.get(session_id) or {}).get("gemini_permission_mode")}
+                "permission_modes": sess.get(f"{backend}_permission_modes") or list(agy.MODES if backend == "antigravity" else INITIAL_MODES),
+                "permission_mode": sess.get(f"{backend}_permission_mode") or "default",
+                "active_permission_mode": (api.ACTIVE.get(session_id) or {}).get(f"{backend}_permission_mode")}
 
     @routes.post("/api/sessions/{session_id}/gemini/interactions/{interaction_id}/resolve")
     async def respond(session_id: str, interaction_id: str, request: Request):
@@ -142,7 +145,11 @@ def router(api) -> APIRouter:
 async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
               manifest_path: Path, *, standalone_provider_context=False,
               communication_required=False, **_kwargs):
-    """A new owned process per turn, resuming the same durable native UUID."""
+    """Gemini owns a process per turn. Antigravity leases one per chat."""
+    backend = sess.get("backend") or "gemini"
+    antigravity = backend == "antigravity"
+    chat = None
+    completed = False
     from cursor_provider_mcp import CursorToolBroker
 
     text_parts: list[str] = []
@@ -182,7 +189,7 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
         # A merely allocated UUID on an auth/model failure is still retryable.
         nonlocal identity_bound
         if not identity_bound and client.session_id:
-            await api.persist_run_provider_session(session_id, run_id, "gemini", client.session_id,
+            await api.persist_run_provider_session(session_id, run_id, backend, client.session_id,
                 cwd=cwd, standalone_provider_context=standalone_provider_context)
             identity_bound = True
 
@@ -192,9 +199,9 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
             return
         text = redact("".join(block))
         block = []
-        item_id = f"gemini-{run_id}-{block_index}"
+        item_id = f"{backend}-{run_id}-{block_index}"
         block_index += 1
-        payload = {"run_id": run_id, "backend": "gemini", "text": text, "item_id": item_id,
+        payload = {"run_id": run_id, "backend": backend, "text": text, "item_id": item_id,
                    **api.run_event_metadata(run_id)}
         if block_kind == "text":
             text_parts.append(text)
@@ -213,9 +220,9 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
         if kind == "permission_mode":
             # Native plan tools can change the current mode. Report it without
             # changing the saved next-turn preference or another run's state.
-            api.ACTIVE[session_id]["gemini_permission_mode"] = event["mode"]
+            api.ACTIVE[session_id][f"{backend}_permission_mode"] = event["mode"]
             await api.append_event(session_id, "gemini_permission_mode", {
-                "run_id": run_id, "backend": "gemini", "mode": event["mode"]})
+                "run_id": run_id, "backend": backend, "mode": event["mode"]})
         if kind in {"text", "reasoning", "tool", "plan"}:
             await bind_visible_identity()
         if kind in {"text", "reasoning"}:
@@ -228,8 +235,8 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
                 raise GeminiProtocolError("Gemini output exceeded the per-turn limit.")
             block.append(text)
             await api.update_reasoning_summary_stream(session_id, run_id,
-                f"gemini-{run_id}-{block_index}", {"delta": text},
-                {**api.run_event_metadata(run_id), "backend": "gemini"},
+                f"{backend}-{run_id}-{block_index}", {"delta": text},
+                {**api.run_event_metadata(run_id), "backend": backend},
                 phase="assistant" if kind == "text" else "summary")
         elif kind == "tool":
             await flush()
@@ -261,7 +268,7 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
                 await flush()
                 last_plan = entries
                 await api.append_event(session_id, "reasoning_summary", {
-                    "run_id": run_id, "backend": "gemini", "phase": "plan",
+                    "run_id": run_id, "backend": backend, "phase": "plan",
                     "text": "\n".join(f"[{entry['status']}] {redact(entry['content'])}" for entry in entries),
                     **api.run_event_metadata(run_id)})
         elif kind == "usage":
@@ -273,11 +280,15 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
         await bind_visible_identity()
         return await ask_permission(api, session_id, run_id, redact(params))
 
-    client = GeminiACPClient(on_update=update, on_permission=permission)
+    client = None if antigravity else GeminiACPClient(on_update=update, on_permission=permission)
 
     async def cleanup():
+        if chat:
+            await chat.close()
+            return
         try:
-            await client.close()
+            if client:
+                await client.close()
         finally:
             # Even a surviving process must lose its helper transport.
             if broker:
@@ -285,14 +296,14 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
     try:
         cwd = str(Path(str(sess.get("cwd") or api.DEFAULT_CWD)).expanduser().resolve(strict=True))
         if not Path(cwd).is_dir():
-            raise GeminiConfigurationError("The Gemini workspace must be an existing directory.")
-        provider_id = None if standalone_provider_context else sess.get("gemini_session_id") or sess.get("session_id")
-        if provider_id and sess.get("gemini_session_cwd") != cwd:
-            raise GeminiConfigurationError("Resume Gemini in the original workspace; create a new chat to change its directory.")
+            raise GeminiConfigurationError("The workspace must be an existing directory.")
+        provider_id = None if standalone_provider_context else sess.get(f"{backend}_session_id") or sess.get("session_id")
+        if provider_id and sess.get(f"{backend}_session_cwd") != cwd:
+            raise GeminiConfigurationError("Resume in the original workspace or create a new chat to change its directory.")
         connection = api.PROVIDER_CONNECTION_STORE.for_session(sess)
         if connection: private_values.append(connection["api_key"])
         profile = api.PROVIDER_CONNECTION_STORE.root / ("gemini-runtime-" + connection["credential_id"]) if connection else None
-        env = build_environment(api.runner_env(), cwd=cwd, api_home=profile,
+        env = api.runner_env() if antigravity else build_environment(api.runner_env(), cwd=cwd, api_home=profile,
             api_key=connection.get("api_key") if connection else None,
             base_url=connection.get("base_url") if connection else None,
             native_history=bool(sess.get("gemini_native_history")) and not standalone_provider_context)
@@ -310,31 +321,50 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
                 "then follow its instructions for the task below. If activation is unavailable or denied, "
                 "report that instead of pretending the skill ran. This selection grants no additional tool or chat permissions.\n\n"
                 + task)
-        executable = sess.get("_gemini_executable") or resolve_executable(env)
+        executable = sess.get(f"_{backend}_executable") or (None if antigravity else resolve_executable(env))
         if not executable:
-            raise GeminiConfigurationError("Gemini CLI is not installed on the server.")
+            raise GeminiConfigurationError("The selected CLI is not installed on the server.")
         mcp = []
-        permission_mode = effective_mode(sess)
-        command = [str(executable), "--acp", "--approval-mode", startup_mode(permission_mode)]
+        if antigravity:
+            permission_mode = sess.get("antigravity_permission_mode") or "default"
+            command = [str(executable), "acp"]
+            full_access = permission_mode == "full_access"
+            if full_access:
+                command.append("--dangerously-skip-permissions")
+            chat = await agy.checkout(session_id, cwd, provider_id, executable,
+                                      standalone=standalone_provider_context, full_access=full_access)
+            client = chat.client
+            client.on_update, client.on_permission = update, permission
+        else:
+            permission_mode = effective_mode(sess)
+            command = [str(executable), "--acp", "--approval-mode", startup_mode(permission_mode)]
         async with api.CROSS_CHAT_CAPABILITY_LOCK:
             capabilities = [c for c in api.CROSS_CHAT_CAPABILITIES.values()
                             if c.get("source_session_id") == session_id and c.get("source_run_id") == run_id]
             has_authority = bool(capabilities)
-        if has_authority:
+        if has_authority or chat:
             async def execute(value, key):
+                if not has_authority or not owns(api, session_id, run_id):
+                    return "No current AgentsDock grant.", True
                 try:
                     return await api.execute_provider_tool_once(session_id, run_id, value,
-                        replay_key="gemini:" + key, backend="gemini", cursor_owner_token=owner)
+                        replay_key=backend + ":" + key, backend=backend, cursor_owner_token=owner)
                 except api.ProviderToolError as exc:
                     return str(exc), True
-            broker = CursorToolBroker(api.codex_provider_mcp_tool_definition(), execute)
-            tool_env = await broker.start()
-            from cursor_provider_mcp import ENV_SECRET
-            private_values.append(tool_env[ENV_SECRET])
-            name = "agentsdock_" + secrets.token_hex(24)
-            mcp = [{"name": name, "command": sys.executable,
-                    "args": [str(Path(__file__).with_name("cursor_provider_mcp.py")), "--mcp"],
-                    "env": [{"name": key, "value": value} for key, value in tool_env.items()]}]
+            name = "agentsdock_" + (session_id if chat else secrets.token_hex(24))
+            if chat and chat.broker:
+                broker = chat.broker
+                broker.execute = execute
+            else:
+                broker = CursorToolBroker(api.codex_provider_mcp_tool_definition(), execute)
+                if chat:
+                    chat.broker = broker
+                tool_env = await broker.start()
+                mcp = [{"name": name, "command": sys.executable,
+                        "args": [str(Path(__file__).with_name("cursor_provider_mcp.py")), "--mcp"],
+                        "env": [{"name": key, "value": value} for key, value in tool_env.items()]}]
+            private_values.append(broker.secret)
+        if has_authority and not (chat and chat.instructions_sent):
             # Preserve Gemini's native policy hierarchy. In particular, a CLI
             # --policy allow could outrank the user's existing deny rule.
             # Native permission requests go through the explicit approval UI;
@@ -354,41 +384,55 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
             # Re-resolve the immutable binding at execution, including queued
             # runs. Never ignore its default or inherit a native-account model.
             model = require_model({**connection, "model": default_model(connection)})
-        if model:
+        if model and not chat:
             command += ["--model", str(model)]
 
         async def started(proc):
             bound, stop = await api.bind_active_turn(session_id, run_id, {
-                "proc": proc, "run_id": run_id, "backend": "gemini", "transport": "exec",
-                "pid": proc.pid, "pgid": proc.pid, "cwd": cwd, "argv": [str(executable), "--acp"],
+                "proc": proc, "run_id": run_id, "backend": backend, "transport": "exec",
+                "pid": proc.pid, "pgid": proc.pid, "cwd": cwd, "argv": command[:2],
                 "started_at": time.time(), "started_at_iso": api.now_iso(),
-                "gemini_mcp_owner_token": owner, "provider_turn_ready": False,
+                f"{backend}_mcp_owner_token": owner, "provider_turn_ready": False,
                 "provider_tools_ready": asyncio.Event(),
                 "gemini_cleanup": cleanup,
             })
             if not bound or stop:
                 raise asyncio.CancelledError()
 
-        await client.start(command, cwd=cwd, env=env, on_started=started)
-        from gemini_history import native_snapshot, snapshot_replay, verify_resume_snapshot
-        snapshot = await asyncio.to_thread(native_snapshot, env, cwd, provider_id) if provider_id else None
-        replay = snapshot_replay(snapshot) if snapshot is not None else None
-        opened = await client.open_session(cwd=cwd, session_id=provider_id, mcp_servers=mcp, replay=replay)
-        modes = available_modes(opened)
+        snapshot = None
+        if not chat or client.process is None:
+            await client.start(command, cwd=cwd, env=env, on_started=started)
+        else:
+            await started(client.process)
+        if chat:
+            if not chat.opened:
+                chat.opened = await client.open_chat(cwd, provider_id, mcp)
+            opened = chat.opened
+            modes = agy.catalog(opened)["permission_modes"]
+        else:
+            from gemini_history import native_snapshot, snapshot_replay, verify_resume_snapshot
+            snapshot = await asyncio.to_thread(native_snapshot, env, cwd, provider_id) if provider_id else None
+            replay = snapshot_replay(snapshot) if snapshot is not None else None
+            opened = await client.open_session(cwd=cwd, session_id=provider_id, mcp_servers=mcp, replay=replay)
+            modes = available_modes(opened)
         if not owns(api, session_id, run_id):
             raise asyncio.CancelledError()
         # Save only native capability evidence, never overwrite a newer user's
         # next-turn mode choice with this run's immutable snapshot.
-        api.STORE.sessions[session_id]["gemini_permission_modes"] = modes
+        api.STORE.sessions[session_id][f"{backend}_permission_modes"] = modes
         await api.STORE.save(durable=True)
-        await apply_mode(client, opened, permission_mode)
+        if chat:
+            await client.configure(opened, model, permission_mode)
+            await bind_visible_identity()
+        else:
+            await apply_mode(client, opened, permission_mode)
         if not owns(api, session_id, run_id):
             raise asyncio.CancelledError()
-        if api.ACTIVE[session_id].get("gemini_permission_mode") != permission_mode:
-            api.ACTIVE[session_id]["gemini_permission_mode"] = permission_mode
+        if api.ACTIVE[session_id].get(f"{backend}_permission_mode") != permission_mode:
+            api.ACTIVE[session_id][f"{backend}_permission_mode"] = permission_mode
             await api.append_event(session_id, "gemini_permission_mode", {
-                "run_id": run_id, "backend": "gemini", "mode": permission_mode})
-        if broker and not broker.definition_requested.is_set():
+                "run_id": run_id, "backend": backend, "mode": permission_mode})
+        if has_authority and broker and not broker.definition_requested.is_set():
             # Native Gemini refuses MCP discovery in an untrusted workspace.
             # Never grant folder trust or weaken an existing MCP policy here.
             # A durable route permits communication; it does not require every
@@ -396,17 +440,19 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
             # from this turn's validated references/internal delivery purpose.
             # The broker's authorization and native tool policies are unchanged.
             if communication_required:
+                if chat:
+                    raise GeminiConfigurationError("Antigravity could not load the AgentsDock MCP server. Check native MCP settings.")
                 raise GeminiConfigurationError(communication_unavailable_message(cwd))
             prompt += "\nThe native AgentsDock MCP tool was not loaded. Do not use shell helpers as a substitute; report unavailable helper operations instead."
         if snapshot is not None:
             verify_resume_snapshot(snapshot, await asyncio.to_thread(native_snapshot, env, cwd, provider_id))
-        if not connection:
+        if not connection and not chat:
             MODEL_CATALOG["default"] = session_models(opened)
         # session/new allocates a UUID before any resumable history exists.
         # Commit new identities only after the native recorder has flushed.
         # Existing identities must never be cleared/replaced after a failure.
-        if provider_id:
-            await api.persist_run_provider_session(session_id, run_id, "gemini", client.session_id,
+        if provider_id and not chat:
+            await api.persist_run_provider_session(session_id, run_id, backend, client.session_id,
                 cwd=cwd, standalone_provider_context=standalone_provider_context)
         await api.mark_provider_turn_ready(session_id, run_id, client.session_id)
         async with api.ACTIVE_LOCK:
@@ -423,13 +469,24 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
         if result.get("stopReason") not in {"end_turn", "cancelled"}:
             raise GeminiProtocolError("Gemini stopped before completing the turn (limit or refusal).")
         if not stopped:
-            api.record_runtime_success("gemini")
+            completed = True
+            if chat and has_authority:
+                chat.instructions_sent = True
+            if not chat:
+                api.record_runtime_success(backend)
     except asyncio.CancelledError:
         stopped = True
-    except (GeminiConfigurationError, GeminiProtocolError) as exc:
+    except GeminiRPCError as exc:
         error = str(exc)
+        if antigravity:
+            error = {
+                -32000: agy.LOGIN,
+                -32002: "Antigravity session not found. Check the server account.",
+            }.get(exc.code, "Antigravity rejected the request. Check the model, permissions and account.")
+    except (GeminiConfigurationError, GeminiProtocolError) as exc:
+        error = str(exc).replace("Gemini", "Antigravity") if antigravity else str(exc)
     except Exception:
-        error = "Gemini could not complete this request. Check the server's Gemini installation and selected connection."
+        error = f"{backend.title()} could not complete this request. Check the server installation and selected connection."
     finally:
         stopped = stopped or run_id in api.STOPPED_RUNS
         # Flush exposed partial output even on interruption before retiring its
@@ -437,7 +494,10 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
         with suppress(Exception):
             await flush()
         try:
-            await api.join_task_despite_caller_cancellation(asyncio.create_task(cleanup()))
+            reuse = (chat and completed and not stopped and not standalone_provider_context
+                     and not api.SERVER_SHUTTING_DOWN and owns(api, session_id, run_id))
+            release = agy.park(session_id, chat) if reuse else cleanup()
+            await api.join_task_despite_caller_cancellation(asyncio.create_task(release))
         except Exception:
             # Do not release the slot or report a successful terminal event if
             # the owned provider process could not be reaped.
@@ -452,10 +512,10 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
                         api.STORE.sessions[session_id]["gemini_cleanup_pending_run_id"] = run_id
                         with suppress(Exception):
                             await api.STORE.save(durable=True)
-                await api.append_event(session_id, "error", {"run_id": run_id, "backend": "gemini",
+                await api.append_event(session_id, "error", {"run_id": run_id, "backend": backend,
                     "message": "Gemini cleanup did not complete. Stop this chat before retrying."})
             return
-        if not provider_id and client.session_id and env is not None:
+        if not antigravity and not provider_id and client.session_id and env is not None:
             # Never silently replace a conversation that exposed output or
             # executed a tool, even if the recorder subsequently fails. Keeping
             # its UUID makes the next attempt fail closed on missing history.
@@ -474,18 +534,18 @@ async def run(api, session_id: str, run_id: str, prompt: str, sess: dict,
                 preserve_identity = True  # Unreadable is not evidence of empty history.
                 error = "Gemini history could not be verified after this turn. Check the server's Gemini history before retrying."
             if preserve_identity:
-                await api.persist_run_provider_session(session_id, run_id, "gemini", client.session_id,
+                await api.persist_run_provider_session(session_id, run_id, backend, client.session_id,
                     cwd=cwd, standalone_provider_context=standalone_provider_context)
         await api.clear_reasoning_summary_stream(session_id, run_id)
         for call_id, tool in tool_calls.items():
             if session_id in api.STORE.sessions and await api.turn_slot_is_owned(session_id, run_id):
                 await api.append_event(session_id, "tool_finished", {"run_id": run_id,
-                    "tool": {**tool, "output": "Gemini tool did not complete.", "is_error": True}})
+                    "tool": {**tool, "output": "ACP tool did not complete.", "is_error": True}})
         if error and not stopped and await api.turn_slot_is_owned(session_id, run_id):
-            await api.append_event(session_id, "error", {"run_id": run_id, "backend": "gemini", "message": error})
+            await api.append_event(session_id, "error", {"run_id": run_id, "backend": backend, "message": error})
         await api.clear_active_process(session_id, expected_run_id=run_id)
         await api.finalize_owned_turn_finished(session_id, run_id, stopped=stopped, payload={
-            "run_id": run_id, "backend": "gemini", "exit_code": 1 if error else 0,
+            "run_id": run_id, "backend": backend, "exit_code": 1 if error else 0,
             "is_error": bool(error and not stopped), "stopped": stopped,
             "result_text": "\n\n".join(text_parts), **api.run_event_metadata(run_id),
             **token_usage,

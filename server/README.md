@@ -16,7 +16,7 @@ The desktop and mobile client is also open source:
 
 - Run agent chats from desktop and mobile, with persistent history.
 - Work with files, images, videos, scheduled jobs, and persistent terminals.
-- Use Claude Code, Codex, Cursor, OpenCode, or Gemini where supported by your server
+- Use Claude Code, Codex, Cursor, OpenCode, Gemini, or [Antigravity on desktop](docs/ANTIGRAVITY.md) where supported by your server
   release, client, and installed CLI.
 - Run independent servers on the same machine.
 

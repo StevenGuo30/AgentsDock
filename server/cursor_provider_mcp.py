@@ -68,6 +68,7 @@ class CursorToolBroker:
             writer.close()
             return
         self.tasks.add(task)
+        execute = self.execute  # Do not bind an idle or delayed connection to a later turn.
         response = None
         try:
             line = await asyncio.wait_for(reader.readline(), 5)
@@ -86,7 +87,9 @@ class CursorToolBroker:
                 if not isinstance(key, str) or not 1 <= len(key) <= 160:
                     raise ValueError("invalid provider call identity")
                 # The callback rechecks the actual live process/run/capability.
-                text, error = await self.execute(request.get("arguments"), key)
+                if execute is None or self.execute is not execute:
+                    raise ValueError("expired provider connection")
+                text, error = await execute(request.get("arguments"), key)
                 result = {"content": [{"type": "text", "text": text}], "isError": error}
             else:
                 raise ValueError("unsupported provider IPC method")

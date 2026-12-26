@@ -76,7 +76,10 @@ def text_content(value: Any) -> str:
     return ""
 
 
-def normalize_update(params: Any, session_id: str) -> dict | None:
+GEMINI_MODES = ("default", "autoEdit", "yolo", "plan")
+
+
+def normalize_update(params: Any, session_id: str, mode_ids=GEMINI_MODES) -> dict | None:
     if not isinstance(params, dict) or params.get("sessionId") != session_id:
         raise GeminiProtocolError("Gemini update belongs to a different session.")
     update = params.get("update")
@@ -105,7 +108,7 @@ def normalize_update(params: Any, session_id: str) -> dict | None:
         return {"type": "usage", "usage": update}
     if kind == "current_mode_update":
         mode = update.get("currentModeId")
-        if mode not in {"default", "autoEdit", "yolo", "plan"}:
+        if mode not in mode_ids:
             raise GeminiProtocolError("Gemini reported an unknown permission mode.")
         return {"type": "permission_mode", "mode": mode}
     # Model/mode/command notifications aren't conversation text.
@@ -141,6 +144,8 @@ def session_models(result: dict) -> dict:
 class GeminiACPClient:
     """One process owner. Requests, permission replies and Stop share one pipe."""
 
+    mode_ids = GEMINI_MODES
+
     def __init__(self, *, on_update: Callable[[dict], Awaitable[None]],
                  on_permission: Callable[[dict], Awaitable[dict]] | None = None):
         self.on_update = on_update
@@ -164,6 +169,7 @@ class GeminiACPClient:
         self.failure: Exception | None = None
         self.capabilities: dict = {}
         self.requested_mode: str | None = None
+        self.stream_events = self.stream_bytes = 0
 
     async def start(self, command: list[str], *, cwd: str, env: dict[str, str],
                     on_started: Callable[[asyncio.subprocess.Process], Awaitable[None]] | None = None) -> dict:
@@ -253,7 +259,7 @@ class GeminiACPClient:
         if method == "authenticate":
             raise GeminiProtocolError("Authentication mutation is not allowed on this transport.")
         if method == "session/set_mode":
-            if self.requested_mode is not None or params.get("modeId") not in {"default", "autoEdit", "yolo", "plan"}:
+            if self.requested_mode is not None or params.get("modeId") not in self.mode_ids:
                 raise GeminiProtocolError("Invalid or overlapping Gemini mode change.")
             self.requested_mode = params["modeId"]
         self.counter += 1
@@ -281,13 +287,12 @@ class GeminiACPClient:
             await asyncio.wait_for(self.process.stdin.drain(), 10)
 
     async def _read(self) -> None:
-        count = total = 0
         try:
             assert self.process and self.process.stdout
             while raw := await self.process.stdout.readline():
-                count += 1
-                total += len(raw)
-                if len(raw) > MAX_LINE_BYTES or total > MAX_STREAM_BYTES or count > MAX_EVENTS:
+                self.stream_events += 1
+                self.stream_bytes += len(raw)
+                if len(raw) > MAX_LINE_BYTES or self.stream_bytes > MAX_STREAM_BYTES or self.stream_events > MAX_EVENTS:
                     raise GeminiProtocolError("Gemini exceeded the bounded protocol stream limit.")
                 try:
                     event = json.loads(raw)
@@ -313,7 +318,7 @@ class GeminiACPClient:
                         # Command notifications may arrive immediately after new;
                         # no model is prompted until open_session has completed.
                         if self.session_id is not None:
-                            update = normalize_update(params, self.session_id)
+                            update = normalize_update(params, self.session_id, self.mode_ids)
                             # Pinned CLI emits its set_mode acknowledgement as
                             # text rather than ACP current_mode_update. Correlate
                             # only the exact notice during our own RPC, never

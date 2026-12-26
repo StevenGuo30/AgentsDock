@@ -222,7 +222,9 @@ BACKEND_CODEX = "codex"
 BACKEND_CURSOR = "cursor"
 BACKEND_OPENCODE = "opencode"
 BACKEND_GEMINI = "gemini"
-VALID_BACKENDS = {BACKEND_CLAUDE, BACKEND_CODEX, BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI}
+BACKEND_ANTIGRAVITY = "antigravity"
+ACP_BACKENDS = (BACKEND_GEMINI, BACKEND_ANTIGRAVITY)
+VALID_BACKENDS = {BACKEND_CLAUDE, BACKEND_CODEX, BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS}
 CODEX_EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 CODEX_EFFORT_ALIASES = {
     "extra high": "xhigh",
@@ -6338,6 +6340,7 @@ class CreateSessionRequest(BaseModel):
     # Same three names as Cursor, but "default" means OpenCode's own
     # permissions, which do allow shell.
     opencode_permission_mode: Literal["default", "full_access", "plan"] | None = None
+    antigravity_permission_mode: Literal["default", "accept-edits", "auto", "plan", "full_access"] | None = None
     gemini_permission_mode: Literal["default", "autoEdit", "yolo", "plan"] | None = None
 
 
@@ -6429,6 +6432,7 @@ class UpdateSessionRequest(BaseModel):
     provider_jobs_access: Literal["full", "read_only", "blocked"] | None = None
     cursor_permission_mode: Literal["default", "full_access", "plan"] | None = None
     opencode_permission_mode: Literal["default", "full_access", "plan"] | None = None
+    antigravity_permission_mode: Literal["default", "accept-edits", "auto", "plan", "full_access"] | None = None
     gemini_permission_mode: Literal["default", "autoEdit", "yolo", "plan"] | None = None
 
 
@@ -6448,6 +6452,7 @@ SESSION_LIFECYCLE_UPDATE_FIELDS = frozenset({
     "provider_jobs_access",
     "cursor_permission_mode",
     "opencode_permission_mode",
+    "antigravity_permission_mode",
     "gemini_permission_mode",
     "archived",
 })
@@ -7135,9 +7140,9 @@ def normalize_runtime_effort(backend: str, effort: Any, *, strict: bool = False)
     clean = str(effort or "").strip().lower()
     if not clean:
         return None
-    if backend == BACKEND_GEMINI:
+    if backend in ACP_BACKENDS:
         if strict:
-            raise HTTPException(400, "Gemini reasoning settings are managed by its native model.")
+            raise HTTPException(400, "ACP reasoning settings are managed by its native model.")
         return None
     if str(backend or "").strip().lower() != BACKEND_CODEX:
         return clean
@@ -7351,6 +7356,7 @@ def preview_session_runtime_update(
             BACKEND_CODEX: "codex_thread_id",
             BACKEND_CURSOR: "cursor_session_id",
             BACKEND_OPENCODE: "opencode_session_id",
+            BACKEND_ANTIGRAVITY: "antigravity_session_id",
             BACKEND_GEMINI: "gemini_session_id",
         }[prospective_backend]
         preview["session_id"] = sess.get(provider_id_field)
@@ -10773,6 +10779,12 @@ class SessionStore:
         })
         model, effort = runtime["model"], runtime["effort"]
         session_cwd = req.cwd or DEFAULT_CWD
+        if backend == BACKEND_ANTIGRAVITY:
+            if req.provider_session_id or req.session_id or req.import_history:
+                raise HTTPException(400, "External Antigravity imports are not supported.")
+            if not Path(session_cwd).expanduser().is_dir():
+                raise HTTPException(400, "Antigravity requires an existing workspace directory.")
+            session_cwd = str(Path(session_cwd).expanduser().resolve())
         if backend == BACKEND_GEMINI:
             if req.provider_session_id or req.session_id or req.import_history:
                 from gemini_import import initial_history
@@ -10910,6 +10922,7 @@ class SessionStore:
             "opencode_permission_mode": (
                 req.opencode_permission_mode or OPENCODE_DEFAULT_PERMISSION_MODE
             ),
+            "antigravity_permission_mode": req.antigravity_permission_mode or "default",
             "gemini_permission_mode": req.gemini_permission_mode or "default",
             "codex_approval_policy": (
                 req.codex_approval_policy or CODEX_DEFAULT_APPROVAL_POLICY
@@ -11109,6 +11122,7 @@ class SessionStore:
             if patch.get("auto_title_enabled") is not None:
                 sess["auto_title_enabled"] = bool(patch["auto_title_enabled"])
             for key, default, allowed in (
+                ("antigravity_permission_mode", "default", {"default", "accept-edits", "auto", "plan", "full_access"}),
                 ("gemini_permission_mode", "default", {"default", "autoEdit", "yolo", "plan"}),
                 (
                     "claude_permission_mode",
@@ -11187,6 +11201,7 @@ class SessionStore:
                 sess["system_prompt"] = clean_session_system_prompt(patch["system_prompt"])
             if {"cwd", "backend", "provider_connection"}.intersection(patch):
                 sess.pop("gemini_permission_modes", None)
+                sess.pop("antigravity_permission_modes", None)
             for key in ("model", "effort"):
                 if key in patch:
                     value = patch[key]
@@ -11657,6 +11672,9 @@ class SessionStore:
                     sess.pop("cursor_instruction_version", None)
             elif backend == BACKEND_OPENCODE:
                 sess["opencode_session_id"] = provider_id
+            elif backend == BACKEND_ANTIGRAVITY:
+                sess["antigravity_session_id"] = provider_id
+                sess["antigravity_session_cwd"] = cwd
             elif backend == BACKEND_GEMINI:
                 sess["gemini_session_id"] = provider_id
                 sess["gemini_session_cwd"] = cwd
@@ -13356,7 +13374,7 @@ class JobStore:
                     *([CROSS_CHAT_HANDOFFS_V2_CLIENT_CAPABILITY] if chat_references else []),
                     *([GEMINI_CLIENT_CAPABILITY] if (
                         job.get("backend") or (parent_session or {}).get("backend")
-                    ) == BACKEND_GEMINI else []),
+                    ) in ACP_BACKENDS else []),
                     # Chat jobs need the same run-bound in-process provider
                     # tools as typed turns. Standalone jobs retain print mode.
                     *([CLAUDE_SDK_INTERACTIVE_CLIENT_CAPABILITY] if (
@@ -21276,7 +21294,7 @@ def provider_tool_active_matches(
     expected_transport = (
         CODEX_TRANSPORT_APP_SERVER
         if backend == BACKEND_CODEX
-        else "exec" if backend in {BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI}
+        else "exec" if backend in {BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS}
         else CLAUDE_TRANSPORT_AGENT_SDK
     )
     matches = bool(
@@ -21301,7 +21319,7 @@ def provider_tool_active_matches(
             and str(active.get("provider_turn_id") or "") == provider_turn_id
             and active.get("provider_turn_ready") is True
         )
-    elif backend in {BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI}:
+    elif backend in {BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS}:
         proc = active.get("proc")
         matches = bool(
             matches and cursor_owner_token
@@ -21374,7 +21392,7 @@ async def provider_tool_capability_snapshot(
                      and codex_native_mailbox_owner_matches(session_id, run_id, provider_thread_id, provider_turn_id))
         ):
             raise ProviderToolError("provider tool turn is stale")
-    elif backend not in {BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI}:
+    elif backend not in {BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS}:
         raise ProviderToolError("provider tool backend is unsupported")
 
     async with ACTIVE_LOCK:
@@ -31559,7 +31577,7 @@ async def reconcile_provider_task_exit(
         # The paused admission owns its terminal and metadata, even while
         # the native wake still owns the live chat reservation.
         return False
-    if backend == BACKEND_GEMINI:
+    if backend in ACP_BACKENDS:
         async with ACTIVE_LOCK:
             active = ACTIVE.get(session_id) or {}
             if active.get("run_id") == run_id and active.get("gemini_cleanup_failed"):
@@ -40252,11 +40270,11 @@ def cross_chat_supported_target_backends() -> list[str]:
     # Only cached diagnostics/private metadata are read here; health must not
     # launch CLIs or authenticate remotely. Each target's actual turn admission
     # still checks its own binding, CLI compatibility and selected login mode.
-    for backend in (BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI):
+    for backend in (BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS):
         with RUNTIME_DIAGNOSTICS_LOCK:
             diagnostic = dict(RUNTIME_DIAGNOSTICS.get(backend) or {})
         ready = diagnostic.get("status") == "ready"
-        if not ready and diagnostic.get("installed") is True:
+        if not ready and backend != BACKEND_ANTIGRAVITY and diagnostic.get("installed") is True:
             try:
                 connection = PROVIDER_CONNECTION_STORE.public(backend)
                 ready = connection.get("configured") is True and connection.get("last_result") == "verified"
@@ -40379,6 +40397,7 @@ def cross_chat_handoffs_capability() -> dict[str, Any]:
             BACKEND_CLAUDE: CLAUDE_TRANSPORT_AGENT_SDK,
             BACKEND_CURSOR: "headless-stream-json",
             BACKEND_OPENCODE: "headless-stream-json",
+            BACKEND_ANTIGRAVITY: "acp",
             BACKEND_GEMINI: "acp",
         },
     }
@@ -40390,9 +40409,9 @@ GEMINI_CLIENT_CAPABILITY = "gemini_acp_v1"
 
 def cross_chat_delivery_client_capabilities(target: dict[str, Any]) -> list[str]:
     backend = str(target.get("backend") or DEFAULT_BACKEND).strip().lower()
-    if backend == BACKEND_GEMINI:
+    if backend in ACP_BACKENDS:
         if not cross_chat_target_backend_supported(backend):
-            raise HTTPException(409, "The target Gemini CLI is unavailable.")
+            raise HTTPException(409, "The target ACP provider is unavailable.")
         return [GEMINI_CLIENT_CAPABILITY]
     if backend == BACKEND_CODEX:
         if not cross_chat_target_backend_supported(backend):
@@ -40436,6 +40455,7 @@ CROSS_CHAT_DELIVERY_CAPABILITIES_BY_BACKEND: dict[str, frozenset[str]] = {
     BACKEND_CLAUDE: frozenset({CLAUDE_SDK_INTERACTIVE_CLIENT_CAPABILITY}),
     BACKEND_CURSOR: frozenset(),
     BACKEND_OPENCODE: frozenset({OPENCODE_CROSS_CHAT_CLIENT_CAPABILITY}),
+    BACKEND_ANTIGRAVITY: frozenset({GEMINI_CLIENT_CAPABILITY}),
     BACKEND_GEMINI: frozenset({GEMINI_CLIENT_CAPABILITY}),
 }
 
@@ -48543,6 +48563,8 @@ def session_provider_id(sess: dict[str, Any]) -> str | None:
         return sess.get("cursor_session_id") or sess.get("session_id")
     if backend == BACKEND_OPENCODE:
         return sess.get("opencode_session_id") or sess.get("session_id")
+    if backend == BACKEND_ANTIGRAVITY:
+        return sess.get("antigravity_session_id") or sess.get("session_id")
     if backend == BACKEND_GEMINI:
         return sess.get("gemini_session_id") or sess.get("session_id")
     return sess.get("session_id")
@@ -49366,6 +49388,8 @@ def standalone_provider_session(sess: dict[str, Any]) -> dict[str, Any]:
     isolated["cursor_session_id"] = None
     isolated["opencode_session_id"] = None
     isolated["gemini_session_id"] = None
+    isolated["antigravity_session_id"] = None
+    isolated.pop("antigravity_session_cwd", None)
     isolated.pop("gemini_session_cwd", None)
     isolated["backend_locked"] = False
     isolated.pop("cursor_instruction_hash", None)
@@ -52457,6 +52481,7 @@ def public_session(sess: dict[str, Any], *, summary: bool = False) -> dict[str, 
         "claude_permission_mode", "cursor_permission_mode",
         "opencode_permission_mode",
         "gemini_permission_mode", "gemini_permission_modes",
+        "antigravity_session_id", "antigravity_permission_mode", "antigravity_permission_modes",
         "codex_approval_policy", "codex_sandbox_mode",
         "codex_permission_profile", "codex_approvals_reviewer",
         "provider_jobs_access",
@@ -60013,6 +60038,8 @@ def resolve_cursor_executable(*, require_compatible: bool = True) -> str | None:
 
 
 def runtime_executable(backend: str) -> str:
+    if backend == BACKEND_ANTIGRAVITY:
+        return shutil.which("agy", path=runner_env()["PATH"]) or "agy"
     if backend == BACKEND_GEMINI:
         from gemini_runtime import resolve_executable
         return resolve_executable(runner_env()) or "gemini"
@@ -60034,6 +60061,8 @@ def runtime_executable(backend: str) -> str:
 
 
 def runtime_display_name(backend: str) -> str:
+    if backend == BACKEND_ANTIGRAVITY:
+        return "Antigravity CLI"
     if backend == BACKEND_GEMINI:
         return "Gemini CLI"
     if backend == BACKEND_CLAUDE:
@@ -60067,6 +60096,8 @@ def runtime_action(
                 "click Recheck CLIs."
             )
         return f"Install {runtime_display_name(backend)} for the server user, make `{public_executable}` available on PATH, then restart the agent server."
+    if backend == BACKEND_ANTIGRAVITY:
+        return "Run agy acp --login on the server, then recheck the CLI."
     if status == "unauthenticated":
         if backend == BACKEND_CLAUDE:
             return (
@@ -60265,6 +60296,9 @@ def cursor_auth_failure_confirmed(executable: str) -> bool:
 
 
 def probe_runtime(backend: str) -> dict[str, Any]:
+    if backend == BACKEND_ANTIGRAVITY:
+        from antigravity_acp import probe
+        return probe(sys.modules[__name__], runtime_probe_timeout(18.0))
     if backend == BACKEND_GEMINI:
         from gemini_runtime import probe
         return probe(runner_env(), timeout=runtime_probe_timeout(8.0))
@@ -60722,7 +60756,7 @@ def record_runtime_success(backend: str) -> None:
         version=previous.get("version"),
         executable=(
             str(previous.get("_executable") or "") or None
-            if backend in (BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI)
+            if backend in (BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS)
             else None
         ),
     )
@@ -60750,6 +60784,11 @@ async def ensure_runtime_available(backend: str, *, session: dict[str, Any] | No
             selected = PROVIDER_CONNECTION_STORE.for_session(session)
             provider_connections.require_model({**selected, "model": default_model(selected)})
         return diagnostic
+    if backend == BACKEND_ANTIGRAVITY:
+        executable = runtime_executable(backend)
+        if not os.path.isabs(executable):
+            raise HTTPException(503, "Install Antigravity CLI (agy) on the server.")
+        return {"_executable": executable, "status": "ready"}
     diagnostic = await asyncio.to_thread(runtime_diagnostic, backend)
     if (session or {}).get("provider_connection") == "custom":
         selected = PROVIDER_CONNECTION_STORE.for_session(session)
@@ -61560,9 +61599,20 @@ def discover_runtime_catalog_within_budget(*, force_runtime_probe: bool = False)
 
 
 def discover_runtime_backend_catalog(backend: str, *, force_runtime_probe: bool = False) -> dict[str, Any]:
+    if backend == BACKEND_ANTIGRAVITY:
+        signature = file_signature(runtime_executable(backend))
+        with RUNTIME_DIAGNOSTICS_LOCK:
+            previous = RUNTIME_DIAGNOSTICS.get(backend) or {}
+        force_runtime_probe |= previous.get("_binary_signature") != signature
     diagnostic = runtime_diagnostic(backend, force=force_runtime_probe)
     ready = diagnostic.get("status") == "ready"
     executable = str(diagnostic.get("_executable") or "") or None
+    if backend == BACKEND_ANTIGRAVITY:
+        return {"models": [], "default_model": None, **diagnostic.get("_catalog", {}),
+                "efforts": [], "default_effort": None, "effort_source": "none",
+                "model_source": "Antigravity ACP", "available": ready,
+                "native_credentials_present": diagnostic.get("installed") is True,
+                "diagnostic": public_runtime_diagnostic(diagnostic)}
     if backend == BACKEND_GEMINI:
         return {"models": [], "default_model": None,
                 "efforts": [], "default_effort": None, "effort_source": "none",
@@ -63707,7 +63757,7 @@ async def update_reasoning_summary_stream(
     """Keep provider-exposed summary and plaintext reasoning channels distinct."""
     if phase not in {"summary", "reasoning", "assistant"}:
         return
-    if phase == "assistant" and (metadata or {}).get("backend") != "gemini":
+    if phase == "assistant" and (metadata or {}).get("backend") not in ACP_BACKENDS:
         return
     index = params.get("contentIndex" if phase == "reasoning" else "summaryIndex", 0)
     delta = params.get("delta", "")
@@ -76104,9 +76154,9 @@ async def _start_turn_admission_locked(
         ),
         runtime_validation_patch,
     )
-    if runtime_preview_session.get("backend") == BACKEND_GEMINI:
+    if runtime_preview_session.get("backend") in ACP_BACKENDS:
         if GEMINI_CLIENT_CAPABILITY not in req.client_capabilities:
-            raise HTTPException(409, "Update AgentsDock to a Gemini-capable client before sending messages.")
+            raise HTTPException(409, "Update AgentsDock to an ACP-capable client before sending messages.")
     if str(runtime_preview_session.get("backend") or DEFAULT_BACKEND).strip().lower() == BACKEND_CODEX:
         await prepare_codex_login_turn(runtime_preview_session)
     opencode_cwd: str | None = None
@@ -76153,7 +76203,7 @@ async def _start_turn_admission_locked(
             session_id,
             list(item.get("file_ids") or []),
         )
-    if runtime_preview_session.get("backend") == BACKEND_GEMINI:
+    if runtime_preview_session.get("backend") in ACP_BACKENDS:
         from gemini_content import attachments as gemini_attachments
         await asyncio.to_thread(gemini_attachments, sys.modules[__name__], session_id,
             list(normalized_lineage[-1].get("file_ids") or []) if len(normalized_lineage) >= 2 else list(req.file_ids))
@@ -76415,12 +76465,13 @@ async def _start_turn_admission_locked(
             )
         if provider_context_mode == "chat":
             sess = await STORE.mark_backend_started(session_id, str(backend))
-        if backend in (BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI):
+        if backend in (BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS):
             # Keep the exact compatibility-probed executable pinned through
             # admission; mark_backend_started returns a fresh durable snapshot.
             sess = dict(sess)
             executable_key = (
-                "_gemini_executable" if backend == BACKEND_GEMINI
+                "_antigravity_executable" if backend == BACKEND_ANTIGRAVITY
+                else "_gemini_executable" if backend == BACKEND_GEMINI
                 else "_opencode_executable" if backend == BACKEND_OPENCODE
                 else "_cursor_executable"
             )
@@ -76735,7 +76786,7 @@ async def _start_turn_admission_locked(
                     else None
                 ),
             )
-        if turn_obligation_ids and backend in (BACKEND_CURSOR, BACKEND_OPENCODE, BACKEND_GEMINI):
+        if turn_obligation_ids and backend in (BACKEND_CURSOR, BACKEND_OPENCODE, *ACP_BACKENDS):
             provider_authority_context += (
                 "\n\n[AgentsDock final-result handoff]\n"
                 "Your successful non-empty final answer will be delivered once to the explicitly referenced chat. "
@@ -76765,7 +76816,7 @@ async def _start_turn_admission_locked(
             prompt,
         )
         provider_prompt = provider_turn_payload.user_prompt
-        if backend in {BACKEND_CURSOR, BACKEND_GEMINI} or (
+        if backend in {BACKEND_CURSOR, *ACP_BACKENDS} or (
             backend == BACKEND_OPENCODE and resolved_provider_command is None
         ):
             # These print-mode CLIs have no separate system/application-context
@@ -77099,7 +77150,7 @@ async def _start_turn_admission_locked(
                     else {}
                 ),
             )
-        elif backend == BACKEND_GEMINI:
+        elif backend in ACP_BACKENDS:
             from gemini_runner import run as run_gemini
             task = run_gemini(sys.modules[__name__], session_id, run_id, provider_prompt,
                              dict(sess), manifest_path,
@@ -81480,6 +81531,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         SERVER_SHUTTING_DOWN = True
+        from antigravity_acp import shutdown as close_antigravity
+        await bounded_shutdown_phase("antigravity", close_antigravity())
         await MOBILE_PUSH.close()
         await bounded_shutdown_phase("side-questions", asyncio.gather(
             SIDE_QUESTIONS.close(), close_generated_session_titles(),
@@ -85181,6 +85234,10 @@ async def health() -> dict[str, Any]:
                 ),
                 "max_client_frame_bytes": PORT_TUNNEL_MAX_CLIENT_FRAME_BYTES,
                 **port_tunnel_status,
+            },
+            "antigravity_backend": {
+                "available": True, "version": 1, "transport": "acp",
+                "client_capability": GEMINI_CLIENT_CAPABILITY,
             },
             "gemini_backend": {
                 # Server support is always advertised; CLI installation and
@@ -94671,7 +94728,7 @@ async def _delete_session(session_id: str, *, discard_updated_at: str | None = N
                                 "shortly."
                             ),
                         )
-                elif active.get("backend") == BACKEND_GEMINI:
+                elif active.get("backend") in ACP_BACKENDS:
                     cleanup = active.get("gemini_cleanup")
                     try:
                         if not callable(cleanup):
@@ -94780,7 +94837,7 @@ async def _delete_session(session_id: str, *, discard_updated_at: str | None = N
             # The task registry is now drained, so this reread is stable.
             late_session = STORE.sessions.get(session_id) or {}
             gemini_active = ACTIVE.get(session_id) or {}
-            if gemini_active.get("backend") == BACKEND_GEMINI and gemini_active.get("gemini_cleanup_failed"):
+            if gemini_active.get("backend") in ACP_BACKENDS and gemini_active.get("gemini_cleanup_failed"):
                 # A completed consumer task does not prove its owned runtime
                 # was reaped. Retry only this chat's cleanup, before deletion.
                 try:
@@ -94918,6 +94975,8 @@ async def _delete_session(session_id: str, *, discard_updated_at: str | None = N
                     committed_deleted = await STORE.delete(session_id)
                     DELETED_SESSION_TOMBSTONES.add(session_id)
                     DELETING_SESSIONS.discard(session_id)
+                from antigravity_acp import discard as discard_antigravity
+                await discard_antigravity(session_id)
                 SIDE_QUESTIONS.delete_history(session_id)
                 if session_id in CLAUDE_STOP_FENCE_SESSIONS:
                     # No retry/attempt task remains after the bounded
@@ -100191,7 +100250,7 @@ async def stop_turn(
     # The app-server process may serve multiple Codex chats and must never be
     # terminated as a per-chat Stop action.
     if proc and active.get("transport") != CODEX_TRANSPORT_APP_SERVER:
-        if active.get("backend") == BACKEND_GEMINI:
+        if active.get("backend") in ACP_BACKENDS:
             # Gemini owns a verified-cleanup guard. Generic tree termination
             # can kill it before startup or during verification, destroying the
             # cleanup evidence and leaving the chat permanently fenced.
@@ -100273,7 +100332,7 @@ async def stop_turn(
                 and not owner_task.done()
             ):
                 dynamic_tasks.add(owner_task)
-        if (current is active and active.get("backend") == BACKEND_GEMINI
+        if (current is active and active.get("backend") in ACP_BACKENDS
                 and active.get("gemini_cleanup_failed") and not dynamic_tasks):
             try:
                 await active["gemini_cleanup"]()
@@ -100283,7 +100342,7 @@ async def stop_turn(
                 return {"ok": False, "stopped": False, "pending": True,
                         "message": "Gemini runtime cleanup is incomplete. Retry Stop; this chat remains fenced."}
             active["gemini_cleanup_failed"] = False
-            await reconcile_provider_task_exit(session_id, str(active.get("run_id") or ""), BACKEND_GEMINI)
+            await reconcile_provider_task_exit(session_id, str(active.get("run_id") or ""), active["backend"])
             return {"ok": True, "stopped": True, "pending": False}
         if current is not active:
             if not goal_pause_ok:
